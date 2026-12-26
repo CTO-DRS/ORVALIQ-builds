@@ -1,0 +1,193 @@
+# Builds the DRS ERP Windows desktop app from the PRIVATE source repository and publishes the
+# installer + portable zip + SHA256SUMS as a GitHub Release of THIS repository.
+#
+# Leakage rules this workflow follows (the source is proprietary):
+#   * the source is checked out into ./src with a read-only token (secret DRS_ERP_READ_TOKEN),
+#     credentials are not persisted, and ./src is deleted at the end of the job (always);
+#   * nothing lists or prints source files; `flutter pub get` / `flutter build` output goes to a
+#     log file under RUNNER_TEMP that is never printed or uploaded — on failure only a count of
+#     error lines is shown and the job fails;
+#   * Dart code is built --release --obfuscate with --split-debug-info into RUNNER_TEMP (never
+#     uploaded); *.pdb / *.ilk / *.lib / *.exp are removed before packaging;
+#   * no actions/cache, no upload-artifact: the ONLY published files are the release assets.
+name: release-windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or commit of CTO-DRS/drs-erp to build"
+        required: true
+        default: main
+        type: string
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  FLUTTER_VERSION: "3.50.3"
+  API_URL: "https://drs-erp-api.onrender.com"
+  SOURCE_REPO: "CTO-DRS/drs-erp"
+
+jobs:
+  windows:
+    name: Build and release (Windows x64)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check the read token is configured
+        env:
+          HAS_TOKEN: ${{ secrets.DRS_ERP_READ_TOKEN != '' }}
+        run: |
+          if ($env:HAS_TOKEN -ne 'true') {
+            Write-Output "::error::Repository secret DRS_ERP_READ_TOKEN is not set (fine-grained PAT, read-only Contents on CTO-DRS/drs-erp)."
+            exit 1
+          }
+
+      - name: Checkout build files (this repository)
+        uses: actions/checkout@v4
+        with:
+          path: builds
+          persist-credentials: false
+
+      - name: Checkout source (private)
+        uses: actions/checkout@v4
+        with:
+          repository: CTO-DRS/drs-erp
+          ref: ${{ inputs.ref || 'main' }}
+          token: ${{ secrets.DRS_ERP_READ_TOKEN }}
+          path: src
+          fetch-depth: 1
+          persist-credentials: false
+          show-progress: false
+
+      - name: Read version
+        id: meta
+        run: |
+          $line = Select-String -Path 'src/apps/client/pubspec.yaml' -Pattern '^version:\s*([0-9]+\.[0-9]+\.[0-9]+)(\+[0-9]+)?\s*$' | Select-Object -First 1
+          if (-not $line) { Write-Output "::error::could not read the app version"; exit 1 }
+          $version = $line.Matches[0].Groups[1].Value
+          $sha = (git -C src rev-parse --short=7 HEAD).Trim()
+          if ($env:GITHUB_EVENT_NAME -eq 'push') { $tag = $env:GITHUB_REF_NAME } else { $tag = "v$version-$sha" }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "sha=$sha"         >> $env:GITHUB_OUTPUT
+          "tag=$tag"         >> $env:GITHUB_OUTPUT
+          Write-Output "Building DRS ERP $version (source $sha) as release $tag"
+
+      - name: Refuse an existing release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          gh release view $env:TAG --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) { Write-Output "::error::release $env:TAG already exists"; exit 1 }
+          $global:LASTEXITCODE = 0
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: false
+
+      - name: Build (release, obfuscated)
+        working-directory: src/apps/client
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'flutter-build.log'
+          $symbols = Join-Path $env:RUNNER_TEMP 'symbols'
+          flutter config --no-analytics *> $null
+          flutter pub get *> $log
+          if ($LASTEXITCODE -ne 0) {
+            $n = (Select-String -Path $log -Pattern 'error' -SimpleMatch | Measure-Object).Count
+            Write-Output "::error::flutter pub get failed ($n error line(s); log kept private)"
+            exit 1
+          }
+          flutter build windows --release --obfuscate --split-debug-info=$symbols --dart-define=DRS_API_URL=$env:API_URL --no-pub *>> $log
+          if ($LASTEXITCODE -ne 0) {
+            $n = (Select-String -Path $log -Pattern 'error' -SimpleMatch | Measure-Object).Count
+            Write-Output "::error::flutter build windows failed ($n error line(s); log kept private)"
+            exit 1
+          }
+          Write-Output "flutter build windows: OK"
+
+      - name: Stage the release folder
+        id: stage
+        run: |
+          $rel = 'src/apps/client/build/windows/x64/runner/Release'
+          if (-not (Test-Path "$rel/drs_erp_client.exe")) { Write-Output "::error::build output missing"; exit 1 }
+          $stage = Join-Path $env:RUNNER_TEMP 'stage/DRS ERP'
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item -Path "$rel/*" -Destination $stage -Recurse -Force
+          Get-ChildItem -Path $stage -Recurse -File -Include *.pdb,*.ilk,*.lib,*.exp | Remove-Item -Force
+          Copy-Item -Path 'builds/packaging/windows/license.txt' -Destination (Join-Path $stage 'LICENSE.txt') -Force
+          "dir=$stage" >> $env:GITHUB_OUTPUT
+
+      - name: Install Inno Setup
+        run: |
+          choco upgrade innosetup -y --no-progress *> $null
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { Write-Output "::error::Inno Setup not found"; exit 1 }
+          "ISCC=$iscc" >> $env:GITHUB_ENV
+
+      - name: Package installer, portable zip and SHA256SUMS
+        id: pkg
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          STAGE: ${{ steps.stage.outputs.dir }}
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'dist'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $setup = "DRS-ERP-Setup-$env:VERSION-win-x64"
+          & $env:ISCC /Qp "/DAppVersion=$env:VERSION" "/DSourceDir=$env:STAGE" "/DOutputDir=$out" "/DOutputBase=$setup" 'builds/packaging/windows/drs-erp.iss'
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error::Inno Setup failed"; exit 1 }
+          $zip = Join-Path $out "DRS-ERP-$env:VERSION-win-x64-portable.zip"
+          Compress-Archive -Path $env:STAGE -DestinationPath $zip -CompressionLevel Optimal
+          $sums = Get-ChildItem -Path $out -File | Sort-Object Name | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash -Algorithm SHA256 -Path $_.FullName).Hash.ToLowerInvariant(), $_.Name
+          }
+          [IO.File]::WriteAllText((Join-Path $out 'SHA256SUMS'), (($sums -join "`n") + "`n"))
+          Get-Content (Join-Path $out 'SHA256SUMS')
+          "dir=$out" >> $env:GITHUB_OUTPUT
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          SHA: ${{ steps.meta.outputs.sha }}
+          OUT: ${{ steps.pkg.outputs.dir }}
+        run: |
+          $notes = @"
+          DRS ERP $env:VERSION for Windows 10/11 (64-bit) — build $env:SHA.
+
+          * DRS-ERP-Setup-$env:VERSION-win-x64.exe — installer (Arabic / English; installs for the current user without administrator rights).
+          * DRS-ERP-$env:VERSION-win-x64-portable.zip — portable copy: unzip and run drs_erp_client.exe.
+          * SHA256SUMS — checksums of the files above.
+
+          برنامج DRS ERP $env:VERSION لنظام ويندوز 10/11 (64 بت). المثبّت بالعربية والإنجليزية، ويثبَّت للمستخدم الحالي دون صلاحيات المدير.
+          "@
+          $files = Get-ChildItem -Path $env:OUT -File | ForEach-Object { $_.FullName }
+          if ($env:GITHUB_EVENT_NAME -eq 'push') {
+            gh release create $env:TAG @files --repo $env:GITHUB_REPOSITORY --verify-tag --title "DRS ERP $env:VERSION" --notes $notes
+          } else {
+            gh release create $env:TAG @files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "DRS ERP $env:VERSION ($env:SHA)" --notes $notes
+          }
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error::could not create the release"; exit 1 }
+
+      - name: Remove the source checkout and build intermediates
+        if: always()
+        run: |
+          foreach ($p in @('src', (Join-Path $env:RUNNER_TEMP 'symbols'), (Join-Path $env:RUNNER_TEMP 'stage'), (Join-Path $env:RUNNER_TEMP 'flutter-build.log'))) {
+            if (Test-Path $p) { Remove-Item -Path $p -Recurse -Force -ErrorAction SilentlyContinue }
+          }
+          Write-Output "source checkout removed"

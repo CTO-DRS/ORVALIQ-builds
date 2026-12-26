@@ -1,0 +1,20 @@
+﻿DRS ERP
+Copyright (c) 2026 CTO DRS. All rights reserved.
+
+PROPRIETARY SOFTWARE. This installer and the program it installs are provided for
+installation and use only. No license is granted to copy, modify, distribute,
+sublicense, reverse engineer, decompile or disassemble the software, except where
+applicable law expressly permits it. The source code is not published.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
+
+----------------------------------------------------------------------
+
+DRS ERP
+حقوق النشر (c) 2026 CTO DRS. جميع الحقوق محفوظة.
+
+برنامج مملوك. هذا المثبّت والبرنامج الذي يثبّته متاحان للتثبيت والاستخدام فقط.
+لا يُمنح أي ترخيص بنسخ البرنامج أو تعديله أو توزيعه أو ترخيصه من الباطن أو الهندسة
+العكسية له أو تفكيكه، إلا حيث يسمح القانون المعمول به صراحةً بذلك. الشيفرة المصدرية غير منشورة.
+
+يُقدَّم البرنامج «كما هو» دون أي ضمان من أي نوع.

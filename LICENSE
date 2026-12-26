@@ -1,0 +1,25 @@
+Copyright (c) 2026 CTO DRS. All rights reserved.
+
+PROPRIETARY — NOT OPEN SOURCE.
+
+The DRS ERP binaries published in the Releases of this repository are provided for
+installation and use only. No license is granted to copy, modify, redistribute,
+sublicense, reverse engineer, decompile or disassemble them, except where applicable
+law expressly permits it. The source code is not part of this repository and is not
+published. The build scripts in this repository are provided for transparency of the
+release process only and may not be reused without written permission.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
+
+The installer is produced with Inno Setup (https://jrsoftware.org/isinfo.php), whose
+Arabic message file (packaging/windows/languages/Arabic.isl) is redistributed under the
+Inno Setup license.
+
+---
+
+حقوق النشر (c) 2026 CTO DRS. جميع الحقوق محفوظة.
+
+برنامج مملوك — ليس مفتوح المصدر. ملفات DRS ERP التنفيذية المنشورة في إصدارات هذا المستودع
+متاحة للتثبيت والاستخدام فقط، ولا يُمنح أي ترخيص بنسخها أو تعديلها أو إعادة توزيعها أو
+ترخيصها من الباطن أو الهندسة العكسية لها أو تفكيكها، إلا حيث يسمح القانون المعمول به صراحةً
+بذلك. الشيفرة المصدرية ليست جزءاً من هذا المستودع وغير منشورة.
