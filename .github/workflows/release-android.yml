@@ -106,11 +106,14 @@ jobs:
           echo "dir=$kdir" >> "$GITHUB_OUTPUT"
           echo "release key staged"
 
-      - name: Set up Java 17
+      # JDK 21 runs Gradle/AGP; the app still compiles to Java 17 bytecode (compileOptions /
+      # jvmTarget 17 in the source). Under JDK 17 AGP's lintVital crashes in plugin modules
+      # (CommentDetector calls List.removeLast(), a Java 21 API).
+      - name: Set up Java 21 (targets Java 17)
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
