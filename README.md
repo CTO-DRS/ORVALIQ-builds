@@ -56,4 +56,4 @@ Get-FileHash .\DRS-ERP-Setup-<version>-win-x64.exe -Algorithm SHA256
 
 ---
 
-Copyright © 2026 CTO DRS. All rights reserved. Proprietary software — binaries are provided for installation only. See [LICENSE](LICENSE).
+Copyright © 2026 ORVALIQ. All rights reserved. Proprietary software — binaries are provided for installation only. See [LICENSE](LICENSE).

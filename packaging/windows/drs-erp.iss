@@ -18,7 +18,7 @@
 #endif
 
 #define AppName "DRS ERP"
-#define AppPublisher "CTO DRS"
+#define AppPublisher "ORVALIQ"
 #define AppExeName "drs_erp_client.exe"
 
 [Setup]

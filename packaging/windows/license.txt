@@ -1,5 +1,5 @@
 ﻿DRS ERP
-Copyright (c) 2026 CTO DRS. All rights reserved.
+Copyright (c) 2026 ORVALIQ. All rights reserved.
 
 PROPRIETARY SOFTWARE. This installer and the program it installs are provided for
 installation and use only. No license is granted to copy, modify, distribute,
@@ -11,7 +11,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
 ----------------------------------------------------------------------
 
 DRS ERP
-حقوق النشر (c) 2026 CTO DRS. جميع الحقوق محفوظة.
+حقوق النشر (c) 2026 ORVALIQ. جميع الحقوق محفوظة.
 
 برنامج مملوك. هذا المثبّت والبرنامج الذي يثبّته متاحان للتثبيت والاستخدام فقط.
 لا يُمنح أي ترخيص بنسخ البرنامج أو تعديله أو توزيعه أو ترخيصه من الباطن أو الهندسة
