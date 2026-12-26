@@ -130,7 +130,14 @@ jobs:
           mkdir -p "$out"
           fail() {
             n=$(grep -ci 'error' "$log" || true)
-            echo "::error::$1 failed ($n error line(s); log kept private)"
+            echo "::error::$1 failed ($n error line(s); full log kept private)"
+            # Diagnostics without source: only Gradle's own failure summary and R8/AAPT "ERROR:" lines,
+            # never a Dart/Kotlin source line; every file path is masked.
+            echo "--- Gradle failure summary (paths masked) ---"
+            { awk '/^\* What went wrong:/{f=1} /^\* Try:/{f=0} f' "$log" | head -n 25
+              grep -E '^(ERROR|e):' "$log" | head -n 20; } \
+              | grep -v -E '\.(dart|kts?|java|ts)\b|^[[:space:]]+Line [0-9]+:|^[[:space:]]+\^' \
+              | sed -E 's#(file:)?(/[A-Za-z0-9._@+=,-]+)+/?#<path>#g' || true
             exit 1
           }
           flutter config --no-analytics > /dev/null 2>&1
