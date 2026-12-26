@@ -1,0 +1,212 @@
+# Builds the ORVALIQ Android app from the PRIVATE source repository and publishes the split
+# APKs, a universal APK, the Play bundle (.aab) and SHA256SUMS as a GitHub Release of THIS
+# repository.
+#
+# Leakage rules this workflow follows (the source is proprietary):
+#   * the source is checked out into ./src with a read-only token (secret DRS_ERP_READ_TOKEN),
+#     credentials are not persisted, and ./src is deleted at the end of the job (always);
+#   * nothing lists or prints source files; `flutter pub get` / `flutter build` output goes to a
+#     log file under RUNNER_TEMP that is never printed or uploaded — on failure only a count of
+#     error lines is shown and the job fails;
+#   * Dart code is built --release --obfuscate with --split-debug-info into RUNNER_TEMP (never
+#     uploaded);
+#   * the release keystore lives ONLY in the private source repo (.signing/android). It is copied
+#     into RUNNER_TEMP for the build, never printed, uploaded or cached, and deleted afterwards;
+#   * no actions/cache, no upload-artifact: the ONLY published files are the release assets.
+name: release-android
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or commit of CTO-DRS/drs-erp to build"
+        required: true
+        default: main
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-android-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  FLUTTER_VERSION: "3.50.3"
+  API_URL: "https://drs-erp-api.onrender.com"
+  SOURCE_REPO: "CTO-DRS/drs-erp"
+
+jobs:
+  android:
+    name: Build and release (Android)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check the read token is configured
+        env:
+          HAS_TOKEN: ${{ secrets.DRS_ERP_READ_TOKEN != '' }}
+        run: |
+          if [ "$HAS_TOKEN" != "true" ]; then
+            echo "::error::Repository secret DRS_ERP_READ_TOKEN is not set (fine-grained PAT, read-only Contents on CTO-DRS/drs-erp)."
+            exit 1
+          fi
+
+      - name: Checkout source (private)
+        uses: actions/checkout@v4
+        with:
+          repository: CTO-DRS/drs-erp
+          ref: ${{ inputs.ref || 'main' }}
+          token: ${{ secrets.DRS_ERP_READ_TOKEN }}
+          path: src
+          fetch-depth: 1
+          persist-credentials: false
+          show-progress: false
+
+      - name: Read version
+        id: meta
+        run: |
+          line=$(grep -E '^version:[[:space:]]*[0-9]+\.[0-9]+\.[0-9]+(\+[0-9]+)?[[:space:]]*$' src/apps/client/pubspec.yaml | head -n1 || true)
+          if [ -z "$line" ]; then echo "::error::could not read the app version"; exit 1; fi
+          version=$(echo "$line" | sed -E 's/^version:[[:space:]]*([0-9]+\.[0-9]+\.[0-9]+).*/\1/')
+          sha=$(git -C src rev-parse --short=7 HEAD)
+          tag="v${version}-${sha}-android"
+          {
+            echo "version=$version"
+            echo "sha=$sha"
+            echo "tag=$tag"
+          } >> "$GITHUB_OUTPUT"
+          echo "Building ORVALIQ $version for Android (source $sha) as release $tag"
+
+      - name: Refuse an existing release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error::release $TAG already exists"
+            exit 1
+          fi
+
+      - name: Stage the release key (private, never printed)
+        id: key
+        run: |
+          umask 077
+          kdir="$RUNNER_TEMP/signing"
+          mkdir -p "$kdir"
+          if [ ! -f src/.signing/android/key.properties ] || [ ! -f src/.signing/android/orvaliq-release.jks ]; then
+            echo "::error::release key not found in the source repository"
+            exit 1
+          fi
+          cp src/.signing/android/key.properties src/.signing/android/orvaliq-release.jks "$kdir/"
+          chmod 600 "$kdir"/*
+          echo "DRS_ANDROID_KEY_PROPERTIES=$kdir/key.properties" >> "$GITHUB_ENV"
+          echo "dir=$kdir" >> "$GITHUB_OUTPUT"
+          echo "release key staged"
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: false
+
+      - name: Build (release, obfuscated, signed)
+        working-directory: src/apps/client
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          log="$RUNNER_TEMP/flutter-build.log"
+          symbols="$RUNNER_TEMP/symbols"
+          out="$RUNNER_TEMP/dist"
+          mkdir -p "$out"
+          fail() {
+            n=$(grep -ci 'error' "$log" || true)
+            echo "::error::$1 failed ($n error line(s); log kept private)"
+            exit 1
+          }
+          flutter config --no-analytics > /dev/null 2>&1
+          flutter pub get > "$log" 2>&1 || fail "flutter pub get"
+          common=(--release --obfuscate "--split-debug-info=$symbols" "--dart-define=DRS_API_URL=$API_URL" --no-pub)
+          flutter build apk --split-per-abi "${common[@]}" >> "$log" 2>&1 || fail "flutter build apk --split-per-abi"
+          apk=build/app/outputs/flutter-apk
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            [ -f "$apk/app-$abi-release.apk" ] || { echo "::error::split APK missing ($abi)"; exit 1; }
+            cp "$apk/app-$abi-release.apk" "$out/ORVALIQ-$VERSION-android-$abi.apk"
+          done
+          flutter build apk "${common[@]}" >> "$log" 2>&1 || fail "flutter build apk (universal)"
+          [ -f "$apk/app-release.apk" ] || { echo "::error::universal APK missing"; exit 1; }
+          cp "$apk/app-release.apk" "$out/ORVALIQ-$VERSION-android-universal.apk"
+          flutter build appbundle "${common[@]}" >> "$log" 2>&1 || fail "flutter build appbundle"
+          aab=build/app/outputs/bundle/release/app-release.aab
+          [ -f "$aab" ] || { echo "::error::app bundle missing"; exit 1; }
+          cp "$aab" "$out/ORVALIQ-$VERSION-android.aab"
+          echo "flutter build apk / appbundle: OK"
+
+      - name: Verify the release signature
+        env:
+          KDIR: ${{ steps.key.outputs.dir }}
+        run: |
+          out="$RUNNER_TEMP/dist"
+          pw="$RUNNER_TEMP/signing/.pw"
+          ( umask 077; grep '^storePassword=' "$KDIR/key.properties" | cut -d= -f2- | tr -d '\r\n' > "$pw" )
+          want=$(keytool -exportcert -rfc -alias orvaliq -keystore "$KDIR/orvaliq-release.jks" -storepass:file "$pw" 2>/dev/null \
+                 | openssl x509 -noout -fingerprint -sha256 2>/dev/null | sed 's/.*=//; s/://g' | tr 'A-F' 'a-f')
+          rm -f "$pw"
+          [ -n "$want" ] || { echo "::error::could not read the release certificate"; exit 1; }
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)
+          for f in "$out"/*.apk; do
+            got=$("$bt/apksigner" verify --print-certs "$f" 2>/dev/null | grep -m1 'certificate SHA-256 digest' | sed 's/.*: //')
+            [ "$got" = "$want" ] || { echo "::error::$(basename "$f") is not signed with the ORVALIQ release key"; exit 1; }
+          done
+          got=$(keytool -printcert -jarfile "$out"/*.aab 2>/dev/null | grep -m1 'SHA256:' | sed 's/.*SHA256: //; s/://g' | tr 'A-F' 'a-f')
+          [ "$got" = "$want" ] || { echo "::error::the app bundle is not signed with the ORVALIQ release key"; exit 1; }
+          echo "all APKs and the AAB are signed with the ORVALIQ release key (certificate SHA-256 $want)"
+
+      - name: SHA256SUMS
+        run: |
+          cd "$RUNNER_TEMP/dist"
+          sha256sum -- *.apk *.aab | sort -k2 > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          SHA: ${{ steps.meta.outputs.sha }}
+        run: |
+          out="$RUNNER_TEMP/dist"
+          notes=$(cat <<EOF
+          ORVALIQ $VERSION for Android 8.0+ — build $SHA. Smart Accounting. Unified.
+
+          * ORVALIQ-$VERSION-android-arm64-v8a.apk — most phones and tablets (64-bit ARM). Pick this one if unsure.
+          * ORVALIQ-$VERSION-android-armeabi-v7a.apk — older 32-bit ARM devices.
+          * ORVALIQ-$VERSION-android-x86_64.apk — x86_64 devices and emulators.
+          * ORVALIQ-$VERSION-android-universal.apk — one APK for every device (larger).
+          * ORVALIQ-$VERSION-android.aab — Android App Bundle for Google Play upload.
+          * SHA256SUMS — checksums of the files above.
+
+          All files are signed with the ORVALIQ release key.
+
+          تطبيق أورفاليك ORVALIQ $VERSION لأندرويد 8.0 فما فوق — محاسبة ذكية. موحّدة. نزّل ملف arm64-v8a لمعظم الأجهزة، أو الملف الشامل universal.
+          EOF
+          )
+          gh release create "$TAG" "$out"/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "ORVALIQ $VERSION for Android ($SHA)" --notes "$notes" \
+            || { echo "::error::could not create the release"; exit 1; }
+
+      - name: Remove the source checkout, the key and build intermediates
+        if: always()
+        run: |
+          pkill -f GradleDaemon > /dev/null 2>&1 || true
+          rm -rf src "$RUNNER_TEMP/signing" "$RUNNER_TEMP/symbols" "$RUNNER_TEMP/flutter-build.log" "$RUNNER_TEMP/dist" || true
+          echo "source checkout and release key removed"

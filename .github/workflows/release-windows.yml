@@ -1,4 +1,4 @@
-# Builds the DRS ERP Windows desktop app from the PRIVATE source repository and publishes the
+# Builds the ORVALIQ Windows desktop app from the PRIVATE source repository and publishes the
 # installer + portable zip + SHA256SUMS as a GitHub Release of THIS repository.
 #
 # Leakage rules this workflow follows (the source is proprietary):
@@ -82,7 +82,7 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
           "sha=$sha"         >> $env:GITHUB_OUTPUT
           "tag=$tag"         >> $env:GITHUB_OUTPUT
-          Write-Output "Building DRS ERP $version (source $sha) as release $tag"
+          Write-Output "Building ORVALIQ $version (source $sha) as release $tag"
 
       - name: Refuse an existing release tag
         env:
@@ -125,7 +125,7 @@ jobs:
         run: |
           $rel = 'src/apps/client/build/windows/x64/runner/Release'
           if (-not (Test-Path "$rel/drs_erp_client.exe")) { Write-Output "::error::build output missing"; exit 1 }
-          $stage = Join-Path $env:RUNNER_TEMP 'stage/DRS ERP'
+          $stage = Join-Path $env:RUNNER_TEMP 'stage/ORVALIQ'
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item -Path "$rel/*" -Destination $stage -Recurse -Force
           Get-ChildItem -Path $stage -Recurse -File -Include *.pdb,*.ilk,*.lib,*.exp | Remove-Item -Force
@@ -147,10 +147,10 @@ jobs:
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'dist'
           New-Item -ItemType Directory -Force -Path $out | Out-Null
-          $setup = "DRS-ERP-Setup-$env:VERSION-win-x64"
+          $setup = "ORVALIQ-Setup-$env:VERSION-win-x64"
           & $env:ISCC /Qp "/DAppVersion=$env:VERSION" "/DSourceDir=$env:STAGE" "/DOutputDir=$out" "/DOutputBase=$setup" 'builds/packaging/windows/drs-erp.iss'
           if ($LASTEXITCODE -ne 0) { Write-Output "::error::Inno Setup failed"; exit 1 }
-          $zip = Join-Path $out "DRS-ERP-$env:VERSION-win-x64-portable.zip"
+          $zip = Join-Path $out "ORVALIQ-$env:VERSION-win-x64-portable.zip"
           Compress-Archive -Path $env:STAGE -DestinationPath $zip -CompressionLevel Optimal
           $sums = Get-ChildItem -Path $out -File | Sort-Object Name | ForEach-Object {
             "{0}  {1}" -f (Get-FileHash -Algorithm SHA256 -Path $_.FullName).Hash.ToLowerInvariant(), $_.Name
@@ -168,19 +168,19 @@ jobs:
           OUT: ${{ steps.pkg.outputs.dir }}
         run: |
           $notes = @"
-          DRS ERP $env:VERSION for Windows 10/11 (64-bit) — build $env:SHA.
+          ORVALIQ $env:VERSION for Windows 10/11 (64-bit) — build $env:SHA. Smart Accounting. Unified.
 
-          * DRS-ERP-Setup-$env:VERSION-win-x64.exe — installer (Arabic / English; installs for the current user without administrator rights).
-          * DRS-ERP-$env:VERSION-win-x64-portable.zip — portable copy: unzip and run drs_erp_client.exe.
+          * ORVALIQ-Setup-$env:VERSION-win-x64.exe — installer (Arabic / English; installs for the current user without administrator rights).
+          * ORVALIQ-$env:VERSION-win-x64-portable.zip — portable copy: unzip and run drs_erp_client.exe.
           * SHA256SUMS — checksums of the files above.
 
-          برنامج DRS ERP $env:VERSION لنظام ويندوز 10/11 (64 بت). المثبّت بالعربية والإنجليزية، ويثبَّت للمستخدم الحالي دون صلاحيات المدير.
+          برنامج أورفاليك ORVALIQ $env:VERSION لنظام ويندوز 10/11 (64 بت). المثبّت بالعربية والإنجليزية، ويثبَّت للمستخدم الحالي دون صلاحيات المدير.
           "@
           $files = Get-ChildItem -Path $env:OUT -File | ForEach-Object { $_.FullName }
           if ($env:GITHUB_EVENT_NAME -eq 'push') {
-            gh release create $env:TAG @files --repo $env:GITHUB_REPOSITORY --verify-tag --title "DRS ERP $env:VERSION" --notes $notes
+            gh release create $env:TAG @files --repo $env:GITHUB_REPOSITORY --verify-tag --title "ORVALIQ $env:VERSION" --notes $notes
           } else {
-            gh release create $env:TAG @files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "DRS ERP $env:VERSION ($env:SHA)" --notes $notes
+            gh release create $env:TAG @files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "ORVALIQ $env:VERSION for Windows ($env:SHA)" --notes $notes
           }
           if ($LASTEXITCODE -ne 0) { Write-Output "::error::could not create the release"; exit 1 }
 

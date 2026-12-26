@@ -1,4 +1,4 @@
-﻿; DRS ERP — Windows installer (Inno Setup 6.5+, free).
+﻿; ORVALIQ — Windows installer (Inno Setup 6.5+, free).
 ; Compiled by .github/workflows/release-windows.yml:
 ;   ISCC /DAppVersion=<x.y.z> /DSourceDir=<flutter Release folder> /DOutputDir=<out> /DOutputBase=<name> drs-erp.iss
 ; Per-user install by default (no administrator rights needed); the user may choose
@@ -14,10 +14,10 @@
   #define OutputDir "out"
 #endif
 #ifndef OutputBase
-  #define OutputBase "DRS-ERP-Setup-" + AppVersion
+  #define OutputBase "ORVALIQ-Setup-" + AppVersion
 #endif
 
-#define AppName "DRS ERP"
+#define AppName "ORVALIQ"
 #define AppPublisher "ORVALIQ"
 #define AppExeName "drs_erp_client.exe"
 
