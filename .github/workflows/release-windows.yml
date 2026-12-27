@@ -33,7 +33,7 @@ concurrency:
 
 env:
   FLUTTER_VERSION: "3.50.3"
-  API_URL: "https://drs-erp-api.onrender.com"
+  API_URL: "https://orvaliq-api.onrender.com"
   SOURCE_REPO: "CTO-DRS/drs-erp"
 
 jobs:
