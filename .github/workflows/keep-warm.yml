@@ -1,20 +1,76 @@
 name: keep-warm
-# Pings the free Render server orvaliq-api (the official ORVALIQ server) so it does not fall asleep
-# (cold start > 30 s makes the app time out). The legacy drs-erp-api service is left to sleep.
+# «شبكة خوادم ORVALIQ» keep-warm + monitor (no source code here; only public /health URLs).
+# - orvaliq-api (the official server) is pinged every run so it never falls asleep;
+# - drs-erp-api (the cold standby on the same database) is pinged ONLY when orvaliq-api fails —
+#   Render's 750 free hours a month cover one always-on service, so the standby sleeps until needed;
+# - when every server is down an issue is opened (one at a time) in this repository; it is
+#   commented on and closed automatically once a server answers again.
 on:
   schedule:
     - cron: "*/10 * * * *"
   workflow_dispatch:
-permissions: {}
+permissions:
+  issues: write
+concurrency:
+  group: keep-warm
+  cancel-in-progress: false
 jobs:
   ping:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 8
+    env:
+      PRIMARY: https://orvaliq-api.onrender.com
+      STANDBY: https://drs-erp-api.onrender.com
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ALERT_TITLE: "ORVALIQ: all servers are down"
     steps:
-      - name: Ping /health
+      - name: Ping the network
+        id: ping
         run: |
-          for i in 1 2 3; do
-            code=$(curl -s -o /dev/null -w '%{http_code}' -m 90 https://orvaliq-api.onrender.com/health) && [ "$code" = "200" ] && { echo "ok"; exit 0; }
-            sleep 10
-          done
-          echo "server did not answer 200"; exit 1
+          ping() { # $1 = base URL → prints the /health body on 200, fails otherwise
+            for i in 1 2 3; do
+              body=$(curl -s -m 90 -w '\n%{http_code}' "$1/health") || body=$'\n000'
+              code=${body##*$'\n'}
+              if [ "$code" = "200" ]; then echo "${body%$'\n'*}"; return 0; fi
+              sleep 10
+            done
+            return 1
+          }
+          if out=$(ping "$PRIMARY"); then
+            echo "orvaliq-api ok: $out"
+            echo "state=up" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::warning::orvaliq-api did not answer 200 — waking the standby drs-erp-api"
+          if out=$(ping "$STANDBY"); then
+            echo "drs-erp-api ok (standby serving): $out"
+            echo "state=standby" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::error::every ORVALIQ server is down"
+          echo "state=down" >> "$GITHUB_OUTPUT"
+      - name: Open an alert issue (all servers down)
+        if: steps.ping.outputs.state == 'down'
+        run: |
+          open=$(gh issue list --state open --search "\"$ALERT_TITLE\" in:title" --json number --jq '.[0].number // empty')
+          when=$(date -u '+%Y-%m-%d %H:%M UTC')
+          run="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "Still down at $when — $run"
+          else
+            gh issue create --title "$ALERT_TITLE" --body "Neither $PRIMARY nor $STANDBY answered /health with 200 at $when (3 tries each, 90 s timeout).
+
+          Clients keep working offline («تعمل دون اتصال، ستتم المزامنة») and sync when a server is back.
+
+          Run: $run"
+          fi
+          exit 1
+      - name: Close the alert (a server is back)
+        if: steps.ping.outputs.state == 'up' || steps.ping.outputs.state == 'standby'
+        run: |
+          open=$(gh issue list --state open --search "\"$ALERT_TITLE\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "Back up ($(date -u '+%Y-%m-%d %H:%M UTC'), state: ${{ steps.ping.outputs.state }})."
+            gh issue close "$open"
+          fi
